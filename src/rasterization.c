@@ -138,14 +138,14 @@ static void edge_func(PixelCord triangle[3]){
     PixelCord e2[3]={triangle[1],triangle[2]};
     PixelCord e3[3]={triangle[0],triangle[2]};
 
-    int rec_w_start=0;
-    int rec_w_end=0;
-    int rec_h_start=0;
-    int rec_h_end=0;
+    int rec_w_start=triangle[0].px;
+    int rec_w_end=triangle[0].px;
+    int rec_h_start=triangle[0].py;
+    int rec_h_end=triangle[0].py;
 
 
     //creating rectangle boundary of triangle
-    for (size_t i = 0; i < 3; i++)
+    for (size_t i = 1; i < 3; i++)
     {
        
         rec_w_start=  triangle[i].px<rec_w_start?triangle[i].px:rec_w_start;
@@ -156,12 +156,12 @@ static void edge_func(PixelCord triangle[3]){
     }
     
     
-    for (size_t rec_y = rec_h_start; rec_y <= rec_h_end; rec_y++)
+    for (int rec_y = rec_h_start; rec_y <= rec_h_end; rec_y++)
     {
         
 
 
-            for (size_t rec_x = rec_w_start; rec_x <= rec_w_end; rec_x++){
+            for (int rec_x = rec_w_start; rec_x <= rec_w_end; rec_x++){
             PixelCord test_pixel=(PixelCord) {.px=rec_x,.py=rec_y}; 
             e1[2]=test_pixel;
             e2[2]=test_pixel;   
