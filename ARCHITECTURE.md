@@ -101,7 +101,7 @@ Measured against giving each thread its own rows (every thread walks every trian
 
 `u` and `v` are the drawn colour; `colour` is not (`issues.md` §9). Both must lie in `[0,1)` — the rasterizer turns them into array subscripts with no bounds check, so `1.0` is one texel past the end. `mesh.h` makes that part of the load contract.
 
-**`PixelCord`** — screen-space position (`px`,`py`), the world-space depth `z` it came from, its texture coordinate, its resolved colour, and a visibility flag. `px`, `py` and `z` are `float`, so the depth fits in a frame-buffer cell's 32 depth bits. Serves three roles: a projected vertex, one step along a Bresenham strip, and the source a frame-buffer cell is packed from.
+**`PixelCord`** — screen-space position (`px`,`py`), the world-space depth `z` it came from, its texture coordinate, its resolved colour, and a visibility flag. `px` and `py` are `int32_t`: whole pixels, and signed because a vertex of a triangle that hangs off the left or top edge projects to a negative coordinate. `z` is `float`, so the depth fits in a frame-buffer cell's 32 depth bits. Serves three roles: a projected vertex, one step along a Bresenham strip, and the source a frame-buffer cell is packed from.
 
 - `.is_visible` — passed the frustum / screen-bounds test. Pixels failing it are never stored.
 

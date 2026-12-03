@@ -54,8 +54,8 @@ typedef struct Object
 
 
 typedef struct PixelCord{
-float px;  
-float py;
+int32_t px;
+int32_t py;
 float z;
 bool is_visible;
 float  u;
