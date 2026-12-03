@@ -130,6 +130,86 @@ static bool store_pixel(uint64_t _Atomic *cell, PixelCord px, uint64_t expected)
     return atomic_compare_exchange_strong(cell, &expected, stored);
 }
 
+
+static void edge_func(PixelCord triangle[3]){
+
+    //creating all edges
+    PixelCord e1[3]={triangle[0],triangle[1]};
+    PixelCord e2[3]={triangle[1],triangle[2]};
+    PixelCord e3[3]={triangle[0],triangle[2]};
+
+    int rec_w_start=0;
+    int rec_w_end=0;
+    int rec_h_start=0;
+    int rec_h_end=0;
+
+
+    //creating rectangle boundary of triangle
+    for (size_t i = 0; i < 3; i++)
+    {
+       
+        rec_w_start=  triangle[i].px<rec_w_start?triangle[i].px:rec_w_start;
+        rec_w_end=  triangle[i].px>rec_w_end?triangle[i].px:rec_w_end;
+        rec_h_start=  triangle[i].py<rec_h_start?triangle[i].py:rec_h_start;
+        rec_h_end=  triangle[i].py>rec_h_end?triangle[i].py:rec_h_end;
+        
+    }
+    
+    
+    for (size_t rec_y = rec_h_start; rec_y <= rec_h_end; rec_y++)
+    {
+        
+
+
+            for (size_t rec_x = rec_w_start; rec_x <= rec_w_end; rec_x++){
+            PixelCord test_pixel=(PixelCord) {.px=rec_x,.py=rec_y}; 
+            e1[2]=test_pixel;
+            e2[2]=test_pixel;   
+            e3[2]=test_pixel;  
+
+            bool is_test_pixel_in=true;
+            PixelCord* current_edge=e1;
+            
+            // checking if test_pixel is in triangle
+            for (size_t i = 0; i < 3; i++)
+            {
+                if(i!=0) current_edge= i==1?e2:e3;
+
+                PixelCord v1= (PixelCord) {.px=current_edge[1].px-current_edge[0].px,
+                .py=current_edge[1].py-current_edge[0].py};
+                PixelCord v2= (PixelCord) {.px=current_edge[2].px-current_edge[0].px,
+                .py=current_edge[2].py-current_edge[0].py};
+
+
+                int area= (v1.px*v2.py)-(v2.px*v1.py);
+                if(area>=0)continue;
+                else {
+                    is_test_pixel_in=false;
+                    break;
+                }
+
+            }
+            
+            if(is_test_pixel_in){
+
+                //calculate z value for test_pixel and send it  value to frame buffer :TODO
+            }
+
+
+
+
+            }
+
+
+
+    }
+    
+
+
+
+}
+
+
 static void rasterizer(Vectex source_triangle[3], Object *obj)
 {
     _Atomic uint64_t (*frame_buffer)[screen_width] = ( _Atomic uint64_t (*)[screen_width])get_frame_buffer();
