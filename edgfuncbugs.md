@@ -1,84 +1,81 @@
-# edge_func: two bugs in the inside test
+# edge_func: open issues
 
 Context: `edge_func` in `src/rasterization.c` is the edge-function rasterizer
-that will replace the scanline fill. It is not called yet. The bounding box
-and loop-counter bugs are fixed; these two are still open.
+that will replace the scanline fill. It is not called yet, so the scanline
+path still draws every frame. The inside test accepts both vertex orders, and
+z, u and v are interpolated with barycentric weights. These are still open.
 
-## The idea both bugs come from
+## 1. Flat triangles produce NaN
 
-For an edge from `current_edge[0]` to `current_edge[1]` and a test pixel P:
+**What breaks:** when all three vertices land on one line (or on the same
+pixel), every pixel on that line gets three areas of 0. It passes the inside
+test, then `total_area` is 0, and `0 / 0.0` is NaN, so z, u and v are all NaN.
 
-```c
-v1   = edge[1] - edge[0];   // the edge
-v2   = P       - edge[0];   // edge start to the pixel
-area = v1.px*v2.py - v2.px*v1.py;
-```
+**Why it happens:** the projection rounds vertices down to whole pixels, so
+small or distant triangles (the mech model has many) and faces seen edge-on
+often collapse flat.
 
-The sign of `area` does not say which side of a line P is on. It says which
-side P is on **relative to the direction you walk along the edge**.
+**Why it matters:** nothing uses those values yet. Once something does, turning
+a NaN u or v into a texture index is undefined behaviour (it can read far
+outside the texture), and a NaN z fails every depth comparison.
 
-Think of walking down a street with a house on your left. Turn around and walk
-back, and the same house is on your right. The house did not move; your
-direction did.
+**Fix:** compute the triangle's area once, before the loops, and return if it
+is 0. See "One fix for 1 and 2" below.
 
-A pixel is inside the triangle when it is on the same side of all three edges
-**as you walk once around the triangle**: 0 → 1 → 2 → back to 0.
+## 2. A pixel on edge 0→1 depends on vertex order
 
-## Bug 3: `e3` walks the wrong way
+The sign of an area says which side of an edge a pixel is on **relative to the
+direction you walk along the edge**. A pixel is inside when it is on the same
+side of all three edges as you walk once around the triangle. Triangles arrive
+in both orders, so "same side" means all areas ≥ 0 or all ≤ 0.
 
-```c
-PixelCord e1[3]={triangle[0],triangle[1]};   // 0 -> 1  follows the loop
-PixelCord e2[3]={triangle[1],triangle[2]};   // 1 -> 2  follows the loop
-PixelCord e3[3]={triangle[0],triangle[2]};   // 0 -> 2  BACKWARDS, should be 2 -> 0
-```
+**What breaks:** `edge_func` decides which of the two by looking at the first
+area alone: `area_is_positive = area_l[0] >= 0`. When the pixel sits exactly
+on edge 0→1, that area is 0, so "positive" is picked even when the triangle
+goes the other way round. The other two areas are then negative, and the pixel
+is rejected.
 
-Walking an edge backwards swaps left and right, so for a pixel that really is
-inside, `e3` gives the opposite sign to `e1` and `e2`.
+Example: triangle listed A=(0,0), C=(0,10), B=(10,0), which is the negative
+order. P=(0,5) lies on edge A→C.
 
-Example: triangle A=(0,0), B=(10,0), C=(0,10); P=(2,2) is clearly inside.
+| edge | v1 (edge) | v2 (to P) | area                          | result            |
+|------|-----------|-----------|-------------------------------|-------------------|
+| A→C  | (0,10)    | (0,5)     | 0·5 − 0·10 = **0**            | picks "positive"  |
+| C→B  | (10,−10)  | (0,−5)    | 10·(−5) − 0·(−10) = **−50**   | **reject**        |
 
-| edge            | v1 (edge) | v2 (to P) | area                    | result     |
-|-----------------|-----------|-----------|-------------------------|------------|
-| e1: A→B         | (10,0)    | (2,2)     | 10·2 − 2·0 = **20**     | pass       |
-| e2: B→C         | (−10,10)  | (−8,2)    | −10·2 − (−8)·10 = **60**| pass       |
-| e3: A→C (now)   | (0,10)    | (2,2)     | 0·2 − 2·10 = **−20**    | **reject** |
-| e3: C→A (fixed) | (0,−10)   | (2,−8)    | 0·(−8) − 2·(−10) = **20**| pass      |
+List the same triangle as A, B, C and the same pixel is drawn. So some pixels
+along edges go missing depending only on vertex order.
 
-With the current `e3`, every interior pixel is rejected. Within the bounding
-box, only the column at x=0 can pass, so the triangle draws as a thin line.
+**Fix:** take the orientation from the triangle's own area, not from the first
+edge. See below.
 
-**Fix:** `PixelCord e3[3]={triangle[2],triangle[0]};`
+## One fix for 1 and 2
 
-## Bug 4: triangles can come in the other order
+Compute the triangle's area once, before the pixel loops, with the same
+formula: v1 = vertex 1 − vertex 0, v2 = vertex 2 − vertex 0. It is the same
+for every pixel.
 
-Same triangle, but listed as A, C, B. The loop is now A→C→B→A, which goes
-around the other way, so every interior pixel lands on the **right** of every
-edge:
+- If it is **0**, the triangle is flat: return. No NaN.
+- Its **sign** is the triangle's orientation. A pixel is inside when each of
+  its three areas is 0 or has the same sign as the triangle's area. The first
+  edge no longer decides anything.
+- The weights become `area_l[i] / (float)tri_area`. The signs cancel, so no
+  `abs` is needed, and you no longer sum the three areas for every pixel.
 
-- A→C: **−20**
-- C→B: (10,−10) × (2,−8) = −80 + 20 = **−60**
-- B→A: (−10,0) × (−8,2) = **−20**
+## 3. The bounding box is not clamped to the screen
 
-All three are negative, so `area>=0` rejects every pixel and the whole
-triangle vanishes. It is the same triangle; only the vertex order changed.
+**What breaks:** if a vertex is off-screen, the box reaches past the screen.
+The loops then visit pixels that do not exist. Once you write to the frame
+buffer, those writes land outside it (a negative or past-the-end index). A
+vertex just in front of the near plane can project very far off-screen, which
+also makes the loops very long.
 
-This happens all the time in this renderer:
+**Fix:** after building the box, clamp the starts to at least 0 and the ends to
+at most width − 1 and height − 1. If a start ends up past its end, the triangle
+is entirely off-screen and the loops simply do not run.
 
-- **Viewing side:** in a closed mesh, faces toward the camera come out one way
-  round on screen and faces away come out the other way.
-- **Clipping:** `clip_triangle_near` can reverse the order. With
-  `tri = (in0, out, in1)` it builds `(in0, in1, cross0)`, which goes around
-  the opposite way from the original.
-- **Model files:** glTF assumes y points up, and screen y points down, which
-  mirrors the orientation.
+## Still to do
 
-The scanline path does not care about vertex order, so today it draws all of
-these.
-
-**Fix:** count a pixel as inside when **all three areas are ≥ 0, or all three
-are ≤ 0**. That matches what the scanline path draws now.
-
-Only accepting one sign is a real technique called back-face culling. It skips
-faces pointing away from the camera, but it only works once every triangle
-reaches the test in a known order, and the clipper does not guarantee that
-yet.
+- Write the pixel to the frame buffer (the `TODO`), using the same depth test
+  the scanline path uses.
+- Call `edge_func` from `rasterizer` in place of the scanline fill.

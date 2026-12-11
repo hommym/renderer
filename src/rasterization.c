@@ -136,7 +136,7 @@ static void edge_func(PixelCord triangle[3]){
     //creating all edges
     PixelCord e1[3]={triangle[0],triangle[1]};
     PixelCord e2[3]={triangle[1],triangle[2]};
-    PixelCord e3[3]={triangle[0],triangle[2]};
+    PixelCord e3[3]={triangle[2],triangle[0]};
 
     int rec_w_start=triangle[0].px;
     int rec_w_end=triangle[0].px;
@@ -169,6 +169,9 @@ static void edge_func(PixelCord triangle[3]){
 
             bool is_test_pixel_in=true;
             PixelCord* current_edge=e1;
+            bool area_is_positive=true;
+            int area_l[3]={};
+            float weight[3]={};
             
             // checking if test_pixel is in triangle
             for (size_t i = 0; i < 3; i++)
@@ -181,16 +184,39 @@ static void edge_func(PixelCord triangle[3]){
                 .py=current_edge[2].py-current_edge[0].py};
 
 
-                int area= (v1.px*v2.py)-(v2.px*v1.py);
-                if(area>=0)continue;
+                 area_l[i]= (v1.px*v2.py)-(v2.px*v1.py);
+                if(i==0){
+                    area_is_positive=area_l[i]>=0?true:false;
+                    continue;
+                }
+                if(area_is_positive){
+                    if(area_l[i]>=0)continue;
+                    else {
+                         is_test_pixel_in=false;
+                         break;
+                        }
+                }
                 else {
-                    is_test_pixel_in=false;
-                    break;
+                    if(area_l[i]<=0)continue;
+                    else{
+                        is_test_pixel_in=false;
+                         break;
+                    }
+                   
                 }
 
             }
             
             if(is_test_pixel_in){
+                float total_area=(float)abs(area_l[0]+area_l[1]+area_l[2]);
+                weight[0]=abs(area_l[0])/total_area;
+                weight[1]=abs(area_l[1])/total_area;
+                weight[2]=abs(area_l[2])/total_area;
+                test_pixel.z=(weight[0]*(e2[1].z)) +(weight[1]*(e1[0].z)) +(weight[2]*(e1[1].z));
+                test_pixel.u=(weight[0]*(e2[1].u)) +(weight[1]*(e1[0].u)) +(weight[2]*(e1[1].u));
+                test_pixel.v=(weight[0]*(e2[1].v)) +(weight[1]*(e1[0].v)) +(weight[2]*(e1[1].v));
+                
+
 
                 //calculate z value for test_pixel and send it  value to frame buffer :TODO
             }
