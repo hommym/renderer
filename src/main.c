@@ -95,7 +95,7 @@ for(uint64_t i=0;i<model.len;i++)scene[0+i]=model.objects[i];
 
 int cores=get_number_of_cores();
 printf("cores: %d\n",cores);
-render_init(scene,scene_len,(uint32_t)w,(uint32_t)h);
+render_init(scene,scene_len,w,h);
 render();
 update_win(get_frame_buffer());
 set_up_event_handler();

@@ -4,7 +4,7 @@
 
 
 
-double perspective_projection(double xy,double z,double z_start,double focal,double start_p,double end_p,uint32_t screen_s){
+double perspective_projection(double xy,double z,double z_start,double focal,double start_p,double end_p,int32_t screen_s){
 
 double centre     = start_p + (end_p - start_p)/2.0;   // world center
 double pix_centre = (screen_s)/2.0;             // screen center pixel

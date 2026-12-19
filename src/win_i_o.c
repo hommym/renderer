@@ -55,7 +55,7 @@ if(win==NULL){
                     int nw, nh;
                     get_window_size(&nw, &nh);
                     printf("Window size changed to %dx%d\n", nw, nh);
-                    renderer_resize((uint32_t)nw, (uint32_t)nh);
+                    renderer_resize(nw, nh);
                     render();
                 }
                 update_win(get_frame_buffer());

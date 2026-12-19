@@ -81,8 +81,8 @@ typedef enum Movement{
 
 
 
-extern uint32_t screen_width;
-extern uint32_t screen_hieght;
+extern int32_t screen_width;
+extern int32_t screen_hieght;
 extern _Atomic size_t triangle_tracker;
 extern uint64_t* connector_pool;
 extern size_t connector_pool_len;
@@ -91,13 +91,13 @@ extern uint64_t* obj_end_idx;
 
 
 
-void render_init(Object* objs,uint64_t len,uint32_t win_w,uint32_t win_h);
+void render_init(Object* objs,uint64_t len,int32_t win_w,int32_t win_h);
 
 // Re-point the renderer at the caller's object array after it has been grown,
 // reallocated or replaced. The renderer never grows, copies or frees it.
 void set_objects(Object* objs,uint64_t len);
 bool render();
-void renderer_resize(uint32_t win_w,uint32_t win_h);
+void renderer_resize(int32_t win_w,int32_t win_h);
 void move_camera(double unit,Movement direction);
 Camera get_camera_pos();
 void* get_frame_buffer();

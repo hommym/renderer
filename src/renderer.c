@@ -9,8 +9,8 @@
 
 
 // double camera.focal_l=30;
-uint32_t screen_width; //max column on fram_buffer
-uint32_t screen_hieght; // max row on frame_buffer
+int32_t screen_width; //max column on fram_buffer
+int32_t screen_hieght; // max row on frame_buffer
 static Camera camera={
 0.0,
 0.0,
@@ -79,7 +79,7 @@ static void setup_camera(){
 }
 
 
-static void create_frame_buffer(uint32_t win_w,uint32_t win_h){
+static void create_frame_buffer(int32_t win_w,int32_t win_h){
 // a grid of atomic PixelCord pointers. calloc zero-fills, so every cell starts
 // NULL: nothing drawn there yet.
 frame1= calloc((win_h*win_w),sizeof(uint64_t _Atomic));
@@ -121,7 +121,7 @@ objects_len=objs==NULL?0:len;   // a NULL array has no elements, whatever len sa
 }
 
 
-void render_init(Object* objs,uint64_t len,uint32_t win_w,uint32_t win_h){
+void render_init(Object* objs,uint64_t len,int32_t win_w,int32_t win_h){
 // needs to be called once to initialise the renderer
 num_core=get_number_of_cores(); // loading the number of core on system to know number of threads to spawn
 num_core=num_core<0?1:num_core-1;
@@ -193,7 +193,7 @@ return true;
 
 
 
-void renderer_resize(uint32_t win_w,uint32_t win_h){
+void renderer_resize(int32_t win_w,int32_t win_h){
     screen_width=win_w;
     screen_hieght=win_h;
     setup_camera();
