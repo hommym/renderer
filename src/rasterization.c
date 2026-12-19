@@ -131,7 +131,26 @@ static bool store_pixel(uint64_t _Atomic *cell, PixelCord px, uint64_t expected)
 }
 
 
-static void edge_func(PixelCord triangle[3]){
+static void edge_func(PixelCord triangle[3],Object *obj){
+
+
+    //calculate area of traingle and if is 0 we skip this triangle
+    PixelCord v= (PixelCord) {.px=triangle[1].px-triangle[0].px,
+                .py=triangle[1].py-triangle[0].py};
+    PixelCord v0= (PixelCord) {.px=triangle[2].px-triangle[0].px,
+                .py=triangle[2].py-triangle[0].py};
+    bool area_is_positive=true;
+
+
+    float total_area= (v.px*v0.py)-(v0.px*v.py);
+    if(total_area==0.0)return;
+    else if(total_area<0)area_is_positive=false;
+
+
+    _Atomic uint64_t (*frame_buffer)[screen_width] = ( _Atomic uint64_t (*)[screen_width])get_frame_buffer();
+    size_t w = (*obj).texture_width;
+
+    uint32_t (*texture)[w] = (uint32_t (*)[w])(*obj).texture;
 
     //creating all edges
     PixelCord e1[3]={triangle[0],triangle[1]};
@@ -155,7 +174,13 @@ static void edge_func(PixelCord triangle[3]){
         
     }
     
-    
+    // //clamping boundary to screen
+    rec_h_start= 0>rec_h_start?0:rec_h_start;
+    rec_h_end= screen_hieght<rec_h_end?screen_hieght-1:rec_h_end;
+    rec_w_start= 0>rec_w_start?0:rec_w_start;
+    rec_w_end= screen_width<rec_w_end?screen_width-1:rec_w_end;
+
+
     for (int rec_y = rec_h_start; rec_y <= rec_h_end; rec_y++)
     {
         
@@ -169,7 +194,6 @@ static void edge_func(PixelCord triangle[3]){
 
             bool is_test_pixel_in=true;
             PixelCord* current_edge=e1;
-            bool area_is_positive=true;
             int area_l[3]={};
             float weight[3]={};
             
@@ -185,10 +209,6 @@ static void edge_func(PixelCord triangle[3]){
 
 
                  area_l[i]= (v1.px*v2.py)-(v2.px*v1.py);
-                if(i==0){
-                    area_is_positive=area_l[i]>=0?true:false;
-                    continue;
-                }
                 if(area_is_positive){
                     if(area_l[i]>=0)continue;
                     else {
@@ -208,17 +228,47 @@ static void edge_func(PixelCord triangle[3]){
             }
             
             if(is_test_pixel_in){
-                float total_area=(float)abs(area_l[0]+area_l[1]+area_l[2]);
-                weight[0]=abs(area_l[0])/total_area;
-                weight[1]=abs(area_l[1])/total_area;
-                weight[2]=abs(area_l[2])/total_area;
+                
+                weight[0]=area_l[0]/total_area;
+                weight[1]=area_l[1]/total_area;
+                weight[2]=area_l[2]/total_area;
                 test_pixel.z=(weight[0]*(e2[1].z)) +(weight[1]*(e1[0].z)) +(weight[2]*(e1[1].z));
                 test_pixel.u=(weight[0]*(e2[1].u)) +(weight[1]*(e1[0].u)) +(weight[2]*(e1[1].u));
                 test_pixel.v=(weight[0]*(e2[1].v)) +(weight[1]*(e1[0].v)) +(weight[2]*(e1[1].v));
                 
 
 
-                //calculate z value for test_pixel and send it  value to frame buffer :TODO
+
+                test_pixel.is_visible = (test_pixel.py >= 0 && test_pixel.py < screen_hieght) && (test_pixel.px >= 0 && test_pixel.px < screen_width) && test_pixel.z >= get_camera_pos().z && test_pixel.z <= get_camera_pos().z_end;
+                if (!test_pixel.is_visible)
+                    continue;
+
+                uint64_t existing = atomic_load(&frame_buffer[(uint64_t)test_pixel.py][(uint64_t)test_pixel.px]);
+                uint32_t wrong_data=(uint32_t)(existing>>32);
+                float existing_depth=0.0f;
+                memcpy(&existing_depth,&wrong_data,sizeof(wrong_data));
+                size_t f_row = (size_t)((*obj).texture_height * test_pixel.v);
+                size_t f_col = (size_t)((*obj).texture_width * test_pixel.u);
+
+                test_pixel.colour = texture[f_row][f_col];
+                // z-buffer test: only overwrite if this pixel is closer to the get_camera_pos().
+                // a NULL cell has nothing drawn in it yet, so anything wins.
+                bool is_update_correct = false;
+                while (!is_update_correct)
+                {
+                    if (!(existing != 0 && existing_depth < test_pixel.z))
+                        is_update_correct = store_pixel(&frame_buffer[(uint64_t)test_pixel.py][(uint64_t)test_pixel.px], test_pixel, existing);
+
+                    else break;    
+                    if (!is_update_correct){
+                        existing = atomic_load(&frame_buffer[(uint64_t)test_pixel.py][(uint64_t)test_pixel.px]);
+                        wrong_data=(uint32_t)(existing>>32);
+                        memcpy(&existing_depth,&wrong_data,sizeof(wrong_data));
+                    }
+                }
+
+
+                
             }
 
 
@@ -238,11 +288,6 @@ static void edge_func(PixelCord triangle[3]){
 
 static void rasterizer(Vectex source_triangle[3], Object *obj)
 {
-    _Atomic uint64_t (*frame_buffer)[screen_width] = ( _Atomic uint64_t (*)[screen_width])get_frame_buffer();
-    size_t w = (*obj).texture_width;
-
-    uint32_t (*texture)[w] = (uint32_t (*)[w])(*obj).texture;
-
     // clip against the near plane before projecting. a vertex at or behind the
     // get_camera_pos() has no meaningful projection, so it has to be replaced by the point
     // where its edges cross the plane — one triangle can come back as two.
@@ -251,14 +296,11 @@ static void rasterizer(Vectex source_triangle[3], Object *obj)
     for (uint8_t clip_i = 0; clip_i < clipped_count; clip_i++)
     {
         Vectex triangle[3] = {clipped[clip_i][0], clipped[clip_i][1], clipped[clip_i][2]};
-        double min_y = 0, max_y = 0;
+        
 
         // screen-space versions of the 3 world-space vertices above.
         PixelCord triangle_proj[3] = {0};
-        // one bresenham line per triangle edge: (0,1), (0,2), (1,2). populated in that order.
-        PixelCord *edge_pixels[3] = {NULL, NULL, NULL};
-        uint64_t edge_pixel_count[3] = {0, 0, 0};
-        uint8_t edge_count = 0;
+        
 
         // early frustum cull: if no vertex is visible, no pixel of this triangle can
         // be. call all three unconditionally — || would short-circuit on the first
@@ -269,230 +311,19 @@ static void rasterizer(Vectex source_triangle[3], Object *obj)
         if (!(is_v0_visible || is_v1_visible || is_v2_visible))
             continue;
 
-        // walk the 3 unique unordered edges of the triangle:
-        //   edge_a=0 → pairs (0,1) and (0,2)
-        //   edge_a=1 → pair  (1,2)
-        // project each vertex once, run bresenham on each edge once.
-        for (size_t edge_a = 0; edge_a < 2; edge_a++)
+       
+        // project each vertex 
+        for (size_t edge_a = 0; edge_a <= 2; edge_a++)
         {
-            // caches "triangle_proj[edge_a] has already been projected" so the second
-            // edge_b iteration on the same edge_a doesn't reproject the same vertex.
-            bool outer_projected = false;
-            for (size_t edge_b = edge_a + 1; edge_b <= 2; edge_b++)
-            {
-                // when edge_a==1, both endpoints (indices 1 and 2) were already
-                // projected during edge_a==0's iterations — skip projection and go
-                // straight to bresenham on the (1,2) edge.
                 Vectex v1 = triangle[edge_a];
-                Vectex v2 = triangle[edge_b];
-                if (edge_a != 1)
-                {
+                triangle_proj[edge_a] = (PixelCord){.z = v1.z, .u = v1.u, .v = v1.v, .is_visible = triangle_proj[edge_a].is_visible};
+                triangle_proj[edge_a].px = perspective_projection(v1.x, v1.z, get_camera_pos().z, get_camera_pos().focal_l, get_camera_pos().x, get_camera_pos().x_end, screen_width);
+                triangle_proj[edge_a].py = perspective_projection(v1.y, v1.z, get_camera_pos().z, get_camera_pos().focal_l, get_camera_pos().y, get_camera_pos().y_end, screen_hieght);
 
-                    if (!outer_projected)
-                    {
-                        triangle_proj[edge_a] = (PixelCord){.z = v1.z, .u = v1.u, .v = v1.v, .is_visible = triangle_proj[edge_a].is_visible};
-                        triangle_proj[edge_a].px = perspective_projection(v1.x, v1.z, get_camera_pos().z, get_camera_pos().focal_l, get_camera_pos().x, get_camera_pos().x_end, screen_width);
-                        triangle_proj[edge_a].py = perspective_projection(v1.y, v1.z, get_camera_pos().z, get_camera_pos().focal_l, get_camera_pos().y, get_camera_pos().y_end, screen_hieght);
-
-                        // seed the projected bounding box from the first projected vertex.
-                        min_y = triangle_proj[edge_a].py;
-                        max_y = triangle_proj[edge_a].py;
-                    }
-                    triangle_proj[edge_b] = (PixelCord){.z = v2.z, .u = v2.u, .v = v2.v, .is_visible = triangle_proj[edge_b].is_visible};
-                    triangle_proj[edge_b].px = perspective_projection(v2.x, v2.z, get_camera_pos().z, get_camera_pos().focal_l, get_camera_pos().x, get_camera_pos().x_end, screen_width);
-                    triangle_proj[edge_b].py = perspective_projection(v2.y, v2.z, get_camera_pos().z, get_camera_pos().focal_l, get_camera_pos().y, get_camera_pos().y_end, screen_hieght);
-
-                    if (min_y > triangle_proj[edge_b].py)
-                        min_y = triangle_proj[edge_b].py;
-                    if (max_y < triangle_proj[edge_b].py)
-                        max_y = triangle_proj[edge_b].py;
-                }
-
-                // rasterize this edge. bresenham fills edge_line with one PixelCord
-                // per step along the edge, each carrying its own interpolated z and
-                // colour so the scanline fill below can sample them by px position.
-                int64_t dx = triangle_proj[edge_a].px - triangle_proj[edge_b].px;
-                int64_t dy = triangle_proj[edge_a].py - triangle_proj[edge_b].py;
-
-                if (dx < 0)
-                    dx *= -1;
-                if (dy < 0)
-                    dy *= -1;
-
-                uint64_t edge_len = dx >= dy ? (dx + 1) : (dy + 1);
-                PixelCord *edge_line = calloc(edge_len, sizeof(PixelCord)); // pixel strip for this edge, one PixelCord per bresenham step
-                if (edge_line == NULL)
-                    continue;
-                bresenhame_line_algo(triangle_proj[edge_a], triangle_proj[edge_b], edge_line);
-                edge_pixels[edge_count] = edge_line;
-                edge_pixel_count[edge_count] = edge_len;
-                outer_projected = true;
-                edge_count++;
-            }
         }
 
-        // scanline pass: for each pixel row from min_y to max_y, gather the edge
-        // pixels that landed on that row, sort them left-to-right, and fill the
-        // gaps between consecutive pairs.
-        uint64_t scanline_count = ((uint64_t)(max_y - min_y)) + 1;
-        uint64_t scanline_slot_cap = edge_pixel_count[0] + edge_pixel_count[1] + edge_pixel_count[2];
-        // each entry is a POINTER into the edge_pixels arrays — no copies, so the
-        // pointed-to PixelCords keep their original z/colour for interpolation. one
-        // row at a time: the row is gathered, sorted, filled, then never revisited.
-        PixelCord **scanline_pixels = scanline_slot_cap > 0 ? calloc(scanline_slot_cap, sizeof(PixelCord *)) : NULL;
+        edge_func(triangle_proj,obj);
 
-        // only walk rows that are actually on screen. removing rows from the triangle which is off screen
-        int64_t first_row = 0;
-        int64_t last_row = (int64_t)scanline_count - 1;
-        if (min_y < 0.0)
-        {
-            int64_t skip = (int64_t)(-min_y);
-            if (skip > first_row)
-                first_row = skip;
-        }
-        if (max_y > (double)screen_hieght - 1.0)
-        {
-            int64_t stop = (int64_t)((double)screen_hieght - 1.0 - min_y);
-            if (stop < last_row)
-                last_row = stop;
-        }
-
-        // each bresenham strip is monotonic in py — y only ever moves by a fixed
-        // step_y — so the rows can be walked with one cursor per edge. rescanning all
-        // three strips for every row made the gather rows x pixels, which is what
-        // turned a triangle near the get_camera_pos() into a multi-second stall.
-        int8_t edge_dir[3] = {1, 1, 1};
-        int64_t edge_cursor[3] = {0, 0, 0};
-        for (uint8_t edge_i = 0; edge_i < edge_count; edge_i++)
-        {
-            uint64_t n = edge_pixel_count[edge_i];
-            bool ascending = n < 2 || edge_pixels[edge_i][n - 1].py >= edge_pixels[edge_i][0].py;
-            edge_dir[edge_i] = ascending ? 1 : -1;
-            edge_cursor[edge_i] = ascending ? 0 : (int64_t)n - 1;
-        }
-
-        for (int64_t row = first_row; scanline_pixels != NULL && row <= last_row; row++)
-        {
-            double row_y = min_y + (double)row;
-            uint64_t scanline_pixel_count = 0;
-
-            // take this row's pixels off each strip, advancing the cursor past them.
-            for (uint8_t edge_i = 0; edge_i < edge_count; edge_i++)
-            {
-                PixelCord *line = edge_pixels[edge_i];
-                int64_t n = (int64_t)edge_pixel_count[edge_i];
-                int64_t cursor = edge_cursor[edge_i];
-                int8_t dir = edge_dir[edge_i];
-
-                while (cursor >= 0 && cursor < n && line[cursor].py < row_y)
-                    cursor += dir;
-                while (cursor >= 0 && cursor < n && line[cursor].py == row_y)
-                {
-                    scanline_pixels[scanline_pixel_count] = line + cursor;
-                    scanline_pixel_count++;
-                    cursor += dir;
-                }
-
-                edge_cursor[edge_i] = cursor;
-            }
-
-            // left-to-right sort by px so the pair walk below defines contiguous spans.
-            sort_pixelcords_by_px(scanline_pixels, scanline_pixel_count);
-
-            // walk consecutive pairs (current,next). the gap between them is the row's
-            // interior on this side of the triangle — fill it with interpolated pixels.
-            for (uint64_t pair_i = 0; pair_i < scanline_pixel_count; pair_i++)
-            {
-                PixelCord current = *(scanline_pixels[pair_i]);
-
-                if ((pair_i + 1) != scanline_pixel_count)
-                {
-                    PixelCord next = *(scanline_pixels[pair_i + 1]);
-
-                    if ((next.px - current.px) != 1)
-                    {
-                        size_t span = (size_t)(next.px - current.px);
-
-                        // clamp the walk to the screen. the span itself stays the interpolation
-                        // denominator, so the colours and depths of the pixels we do write are
-                        // unchanged — we just skip the ones that could never be stored.
-                        double span_start = current.px + 1;
-                        double span_end = next.px;
-                        if (span_start < 0.0)
-                            span_start = 0.0;
-                        if (span_end > (double)screen_width)
-                            span_end = (double)screen_width;
-
-                        for (double fill_x = span_start; fill_x < span_end; fill_x++)
-                        {
-                            // how far along the span this pixel sits. derived from fill_x rather
-                            // than counted, so clamping the start cannot shift the gradient.
-                            size_t fill_i = (size_t)(fill_x - current.px);
-                            PixelCord fill_pixel = {.py = current.py, .px = fill_x, .z = interpolate(current.z, next.z, span, fill_i), .u = interpolate(current.u, next.u, span, fill_i), .v = interpolate(current.v, next.v, span, fill_i)};
-                            fill_pixel.is_visible = (current.py >= 0 && current.py < screen_hieght) && fill_pixel.z >= get_camera_pos().z && fill_pixel.z <= get_camera_pos().z_end;
-                            if (!fill_pixel.is_visible)
-                                continue;
-
-                            uint64_t existing = atomic_load(&frame_buffer[(uint64_t)fill_pixel.py][(uint64_t)fill_pixel.px]);
-                            uint32_t wrong_data=(uint32_t)(existing>>32);
-                            float existing_depth=0.0f;
-                            memcpy(&existing_depth,&wrong_data,sizeof(wrong_data));
-                            size_t f_row = (size_t)((*obj).texture_height * fill_pixel.v);
-                            size_t f_col = (size_t)((*obj).texture_width * fill_pixel.u);
-
-                            fill_pixel.colour = texture[f_row][f_col];
-                            // z-buffer test: only overwrite if this pixel is closer to the get_camera_pos().
-                            // a NULL cell has nothing drawn in it yet, so anything wins.
-                            bool is_update_correct = false;
-                            while (!is_update_correct)
-                            {
-                                if (!(existing != 0 && existing_depth < fill_pixel.z))
-                                    is_update_correct = store_pixel(&frame_buffer[(uint64_t)fill_pixel.py][(uint64_t)fill_pixel.px], fill_pixel, existing);
-
-                                else break;    
-                                if (!is_update_correct){
-                                    existing = atomic_load(&frame_buffer[(uint64_t)fill_pixel.py][(uint64_t)fill_pixel.px]);
-                                    wrong_data=(uint32_t)(existing>>32);
-                                    memcpy(&existing_depth,&wrong_data,sizeof(wrong_data));
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (!current.is_visible)
-                    continue;
-
-                uint64_t existing = atomic_load(&frame_buffer[(uint64_t)current.py][(uint64_t)current.px]);
-                uint32_t wrong_data=(uint32_t)(existing>>32);
-                float existing_depth=0.0f;
-                memcpy(&existing_depth,&wrong_data,sizeof(wrong_data));
-                
-                size_t c_row = (size_t)((*obj).texture_height * current.v);
-                size_t c_col = (size_t)((*obj).texture_width * current.u);
-                current.colour = texture[c_row][c_col];
-                // z-buffer test again for the edge pixel itself.
-
-                bool is_update_correct = false;
-                while (!is_update_correct)
-                {
-                    if (!(existing != 0 && existing_depth < current.z))
-                        is_update_correct = store_pixel(&frame_buffer[(uint64_t)current.py][(uint64_t)current.px], current, existing);
-
-                    else break;    
-                    if (!is_update_correct){
-                        existing = atomic_load(&frame_buffer[(uint64_t)current.py][(uint64_t)current.px]);
-                          wrong_data=(uint32_t)(existing>>32);
-                          memcpy(&existing_depth,&wrong_data,sizeof(wrong_data));
-
-                    }
-                }
-            }
-        }
-
-        for (uint8_t h = 0; h < edge_count; h++)
-            free(edge_pixels[h]);
-        free(scanline_pixels);
     }
 }
 
