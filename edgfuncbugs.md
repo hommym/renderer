@@ -28,25 +28,19 @@ multiplying, e.g. `(int64_t)v1.px * v2.py`, because the product of two 32-bit
 values always fits in 64 bits. Multiplying first and casting after is too
 late: the overflow has already happened.
 
-## Minor: the end clamps compare signed with unsigned
+## Minor: the end clamps are off by one
 
 ```c
 rec_h_end= screen_hieght<rec_h_end?screen_hieght-1:rec_h_end;
 rec_w_end= screen_width<rec_w_end?screen_width-1:rec_w_end;
 ```
 
-Nothing visibly breaks today, but `-Wall -Wextra` warns about both lines.
+**What breaks:** `screen_hieght < rec_h_end` misses
+`rec_h_end == screen_hieght`, which is already one row past the bottom (the
+last row is `screen_hieght-1`). The `is_visible` range check rejects those
+pixels, so nothing is drawn wrong; it only costs one wasted row. The
+`rec_w_end` line has the same problem with columns.
 
-- **Mixed types:** `screen_hieght` and `screen_width` are `uint32_t`, and the
-  box values are `int`. C converts the `int` to unsigned, so a negative end
-  turns into a huge number and gets clamped to the last row or column. The
-  loops would then scan from 0 to the far edge for a triangle that is entirely
-  above or left of the screen. The frustum cull makes that rare, because a
-  triangle needs one visible vertex to get here.
-- **Off by one:** `screen_hieght < rec_h_end` misses
-  `rec_h_end == screen_hieght`, which is already one row past the bottom. The
-  `is_visible` range check rejects those pixels, so it only costs one wasted
-  row or column.
-
-**Fix:** compare against `(int)screen_hieght-1` and `(int)screen_width-1`:
-`rec_h_end > (int)screen_hieght-1 ? (int)screen_hieght-1 : rec_h_end`.
+**Fix:** compare against the last valid index instead:
+`rec_h_end > screen_hieght-1 ? screen_hieght-1 : rec_h_end`, and the same for
+`rec_w_end` with `screen_width`.
