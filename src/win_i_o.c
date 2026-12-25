@@ -16,6 +16,30 @@ static int pb_w=0;
 static int pb_h=0;
 
 
+
+
+
+
+// Removes consecutive events matching event.type
+// Returns the total number of events in the batch
+int collect_batch(SDL_Event event)
+{
+    int count = 1;  // event is already filled
+    SDL_Event next;
+
+    while (SDL_PeepEvents(&next, 1, SDL_PEEKEVENT,
+                          SDL_EVENT_FIRST, SDL_EVENT_LAST) > 0 &&
+           (next.type == event.type || (event.type==SDL_EVENT_KEY_DOWN && next.type==SDL_EVENT_KEY_UP)))
+    {
+        if (SDL_PeepEvents(&next, 1, SDL_GETEVENT,
+                           SDL_EVENT_FIRST, SDL_EVENT_LAST) <= 0)
+            break;
+        count++;
+    }
+    // printf("Current event is %u and next is %u\n",event.type,next.type);
+    return count;
+}
+
 void get_window_size(int* w,int* h){
 if(win!=NULL){
 SDL_GetWindowSizeInPixels(win,w,h);
@@ -36,6 +60,8 @@ if(win==NULL){
         SDL_Event event;
         while (SDL_PollEvent(&event))
         {
+            int batch=collect_batch(event);
+            
             
             switch (event.type)
             {
@@ -69,13 +95,14 @@ if(win==NULL){
             case SDL_EVENT_MOUSE_WHEEL:
                 // event.wheel.y > 0 -> scroll up / away from user  -> forward
                 // event.wheel.y < 0 -> scroll down / toward user   -> backward
+
                 if(event.wheel.y > 0){
                     // printf("Scroll up (forward)\n");
-                    move_camera(10,MOV_FORWARD);
+                    move_camera(10*batch,MOV_FORWARD);
                 }
                 else if(event.wheel.y < 0){
                     // printf("Scroll down (backward)\n");
-                    move_camera(10,MOV_BACKWARD);
+                    move_camera(10*batch,MOV_BACKWARD);
                 }
 
                 render();
@@ -83,28 +110,30 @@ if(win==NULL){
                 break;
             case SDL_EVENT_KEY_DOWN:
                 // for handling arrow keys press
+                
+
                 if(!event.key.repeat){
                        switch (event.key.key)
                 {
                 case SDLK_LEFT:
                     // call your camera / scene handler for LEFT here
                     // printf("Left Arrow key pressed\n");
-                    move_camera(30,MOV_LEFT);
+                    move_camera(30*batch,MOV_LEFT);
                     break;
                 case SDLK_RIGHT:
                     // call your camera / scene handler for RIGHT here
                     // printf("Right Arrow key pressed\n");
-                    move_camera(30,MOV_RIGHT);
+                    move_camera(30*batch,MOV_RIGHT);
                     break;
                 case SDLK_UP:
                     // call your camera / scene handler for UP here
                     // printf("Up Arrow key pressed\n");
-                    move_camera(30,MOV_UP);
+                    move_camera(30*batch,MOV_UP);
                     break;
                 case SDLK_DOWN:
                     // call your camera / scene handler for DOWN here
                     // printf("Down Arrow key pressed\n");
-                    move_camera(30,MOV_DOWN);
+                    move_camera(30*batch,MOV_DOWN);
                     break;
                 }
 
