@@ -176,9 +176,9 @@ static void edge_func(PixelCord triangle[3],Object *obj){
     
     // //clamping boundary to screen
     rec_h_start= 0>rec_h_start?0:rec_h_start;
-    rec_h_end= screen_hieght<rec_h_end?screen_hieght-1:rec_h_end;
+    rec_h_end= screen_hieght<=rec_h_end-1?screen_hieght-1:rec_h_end;
     rec_w_start= 0>rec_w_start?0:rec_w_start;
-    rec_w_end= screen_width<rec_w_end?screen_width-1:rec_w_end;
+    rec_w_end= screen_width<=rec_w_end-1?screen_width-1:rec_w_end;
 
 
     for (int rec_y = rec_h_start; rec_y <= rec_h_end; rec_y++)
