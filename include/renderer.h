@@ -86,7 +86,7 @@ extern int32_t screen_hieght;
 extern _Atomic size_t triangle_tracker;
 extern uint64_t* connector_pool;
 extern size_t connector_pool_len;
-extern uint64_t* obj_end_idx;
+extern uint64_t* obj_end_idx;   // per object: one past its last index in connector_pool
 
 
 
@@ -95,6 +95,8 @@ void render_init(Object* objs,uint64_t len,int32_t win_w,int32_t win_h);
 
 // Re-point the renderer at the caller's object array after it has been grown,
 // reallocated or replaced. The renderer never grows, copies or frees it.
+// Also rebuilds the connector pool, so call it after changing any object's
+// connectors too.
 void set_objects(Object* objs,uint64_t len);
 bool render();
 void renderer_resize(int32_t win_w,int32_t win_h);

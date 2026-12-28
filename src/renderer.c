@@ -111,13 +111,57 @@ void* get_frame_buffer(){
     return frame;
 }
 
+// Flatten every object's connectors into one array the workers can split up,
+// and record where each object's run ends. The pool depends on nothing but the
+// objects, so it is built when they change (set_objects), not every frame.
+static void build_connector_pool(){
+// set_objects can be called more than once: drop the previous pool first
+free(connector_pool);
+free(obj_end_idx);
+connector_pool=NULL;
+obj_end_idx=NULL;
+connector_pool_len=0;
+
+for (size_t i = 0; i < objects_len; i++)connector_pool_len+=objects[i].len_of_connectors;
+if(connector_pool_len==0)return;   // nothing to draw; the workers never index the pool
+
+// malloc, not calloc: every entry is written below
+connector_pool=malloc(connector_pool_len*sizeof(uint64_t));
+obj_end_idx=malloc(objects_len*sizeof(uint64_t));
+if(connector_pool==NULL || obj_end_idx==NULL){
+    perror("Failed to allocate the connector pool");
+    free(connector_pool);
+    free(obj_end_idx);
+    connector_pool=NULL;
+    obj_end_idx=NULL;
+    connector_pool_len=0;
+    return;
+}
+
+uint64_t pool_tracker=0;
+for (size_t i = 0; i < objects_len; i++){
+    Object obj=objects[i];
+    for (size_t x = 0; x < obj.len_of_connectors; x++)
+    {
+        connector_pool[pool_tracker]=obj.connectors_sequence[x];
+        pool_tracker++;
+    }
+    // one past this object's last connector. not pool_tracker-1: that wraps to
+    // SIZE_MAX when the first object has no connectors.
+    obj_end_idx[i]=pool_tracker;
+}
+}
+
 // Point the renderer at the caller's object array. The renderer only reads it:
 // growing, reallocating and freeing the array stay the caller's job, so after a
 // realloc the caller calls this again with the new base pointer and length.
-// Not safe to call concurrently with render().
+// It also rebuilds the connector pool, so call it again after changing any
+// object's connectors too.
+// Not safe to call concurrently with render(): the workers read the pool.
 void set_objects(Object* objs,uint64_t len){
 objects=objs;
 objects_len=objs==NULL?0:len;   // a NULL array has no elements, whatever len says
+build_connector_pool();
 }
 
 
@@ -144,21 +188,7 @@ if (pthread_create(&frame_clear_thread, NULL,clear_frame_buffer, NULL)) {
         }
 
 
-for (size_t i = 0; i < objects_len; i++)connector_pool_len+=objects[i].len_of_connectors;
-connector_pool=calloc(connector_pool_len,sizeof(uint64_t));   
-obj_end_idx=calloc(objects_len,sizeof(uint64_t));
-uint64_t pool_tracker=0;   
-for (size_t i = 0; i < objects_len; i++){
-    Object obj=objects[i];
-    for (size_t x = 0; x < obj.len_of_connectors; x++)
-    {
-        connector_pool[pool_tracker]=obj.connectors_sequence[x];
-        pool_tracker++;
-    }
-    obj_end_idx[i]=pool_tracker-1;
-    
-}
-
+// the connector pool is already built: set_objects() rebuilds it when the objects change
 
 pthread_t threads[num_core==0?1:num_core]; // Array to hold thread IDs
     // 1. Create multiple threads in a loop
@@ -183,9 +213,6 @@ rasterization_worker((void*)(long)num_core);
             return false;
         }
     }
-free(connector_pool);
-free(obj_end_idx);
-connector_pool_len=0;
 triangle_tracker=0;
 pthread_join(frame_clear_thread, NULL);
 return true;

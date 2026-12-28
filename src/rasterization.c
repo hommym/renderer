@@ -366,7 +366,7 @@ void *rasterization_worker(void *args)
             // chunks come out of the atomic add in increasing order.
             for (size_t i = 0; i < get_objects_len(); i++)
             {
-                if (!(current_triangle_pointer <= obj_end_idx[obj_end_idx_tracker]))
+                if (!(current_triangle_pointer < obj_end_idx[obj_end_idx_tracker]))
                     obj_end_idx_tracker++;
                 else
                     break;
