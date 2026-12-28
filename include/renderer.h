@@ -99,7 +99,9 @@ void set_objects(Object* objs,uint64_t len);
 bool render();
 void renderer_resize(int32_t win_w,int32_t win_h);
 void move_camera(double unit,Movement direction);
-Camera get_camera_pos();
+// pointer to the renderer's own camera: no copy per call. const, so only
+// move_camera() changes it. stays valid for the whole program.
+const Camera* get_camera_pos();
 void* get_frame_buffer();
 Object* get_current_object(size_t index);
 size_t get_objects_len();

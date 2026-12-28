@@ -100,8 +100,8 @@ static void* clear_frame_buffer(void* args ){
 
 }
 
-Camera get_camera_pos(){
-return camera;
+const Camera* get_camera_pos(){
+return &camera;
 }
 
 

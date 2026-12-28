@@ -11,7 +11,7 @@ void bresenhame_line_algo(PixelCord p1,PixelCord p2,PixelCord* lines_arr){
 double x1=p1.px, y1=p1.py;
 double x2=p2.px, y2=p2.py; 
 size_t lines_arr_pointer=0;
-Camera camera=get_camera_pos();
+Camera camera=*get_camera_pos();
 double x,y,x0,y0;
 int8_t step_x,step_y;
 double slope=0.0;

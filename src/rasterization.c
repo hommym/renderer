@@ -36,9 +36,9 @@ static Vectex lerp_vectex(Vectex a, Vectex b, double t)
 // into out argument of the function and returns how many triangles were written: 0 when the triangle is wholly behind the
 // plane, 1 when it is wholly in front (unchanged) or only one corner survives,
 // 2 when two corners survive and the remainder is a quad.
-static uint8_t clip_triangle_near(Vectex tri[3], Vectex out[2][3])
+static uint8_t clip_triangle_near(Vectex tri[3], Vectex out[2][3], const Camera *cam)
 {
-    double plane_z = get_camera_pos().z + NEAR_PLANE_MARGIN;
+    double plane_z = cam->z + NEAR_PLANE_MARGIN;
 
     Vectex inside[3], outside[3];
     uint8_t inside_n = 0, outside_n = 0;
@@ -90,9 +90,9 @@ static uint8_t clip_triangle_near(Vectex tri[3], Vectex out[2][3])
     return 2;
 }
 
-bool is_vectex_visible(Vectex point, PixelCord *pxcord_p)
+bool is_vectex_visible(Vectex point, PixelCord *pxcord_p, const Camera *cam)
 {
-    bool is_z_in_view = point.z <= get_camera_pos().z_end;
+    bool is_z_in_view = point.z <= cam->z_end;
     if (!is_z_in_view)
     {
         // write the flag even on the early out. callers read it back off the
@@ -102,11 +102,11 @@ bool is_vectex_visible(Vectex point, PixelCord *pxcord_p)
         return false;
     }
 
-    double y_center = get_camera_pos().y + (get_camera_pos().y_end - get_camera_pos().y) / 2;
-    double y_offset = (screen_hieght / 2) * (point.z - get_camera_pos().z) / get_camera_pos().focal_l;
+    double y_center = cam->y + (cam->y_end - cam->y) / 2;
+    double y_offset = (screen_hieght / 2) * (point.z - cam->z) / cam->focal_l;
 
-    double x_center = get_camera_pos().x + (get_camera_pos().x_end - get_camera_pos().x) / 2;
-    double x_offset = (screen_width / 2) * (point.z - get_camera_pos().z) / get_camera_pos().focal_l;
+    double x_center = cam->x + (cam->x_end - cam->x) / 2;
+    double x_offset = (screen_width / 2) * (point.z - cam->z) / cam->focal_l;
 
     bool is_x_in_view = point.x >= (x_center - x_offset) && point.x < (x_center + x_offset);
     bool is_y_in_view = point.y >= (y_center - y_offset) && point.y < (y_center + y_offset);
@@ -131,8 +131,12 @@ static bool store_pixel(uint64_t _Atomic *cell, PixelCord px, uint64_t expected)
 }
 
 
-static void edge_func(PixelCord triangle[3],Object *obj){
+static void edge_func(PixelCord triangle[3],Object *obj,const Camera *cam){
 
+    // the depth range a pixel must fall in. read once per triangle instead of
+    // going through the camera pointer for every pixel.
+    const double cam_z=cam->z;
+    const double cam_z_end=cam->z_end;
 
     //calculate area of traingle and if is 0 we skip this triangle
     PixelCord v= (PixelCord) {.px=triangle[1].px-triangle[0].px,
@@ -239,7 +243,7 @@ static void edge_func(PixelCord triangle[3],Object *obj){
 
 
 
-                test_pixel.is_visible = (test_pixel.py >= 0 && test_pixel.py < screen_hieght) && (test_pixel.px >= 0 && test_pixel.px < screen_width) && test_pixel.z >= get_camera_pos().z && test_pixel.z <= get_camera_pos().z_end;
+                test_pixel.is_visible = (test_pixel.py >= 0 && test_pixel.py < screen_hieght) && (test_pixel.px >= 0 && test_pixel.px < screen_width) && test_pixel.z >= cam_z && test_pixel.z <= cam_z_end;
                 if (!test_pixel.is_visible)
                     continue;
 
@@ -286,13 +290,13 @@ static void edge_func(PixelCord triangle[3],Object *obj){
 }
 
 
-static void rasterizer(Vectex source_triangle[3], Object *obj)
+static void rasterizer(Vectex source_triangle[3], Object *obj, const Camera *cam)
 {
     // clip against the near plane before projecting. a vertex at or behind the
     // get_camera_pos() has no meaningful projection, so it has to be replaced by the point
     // where its edges cross the plane — one triangle can come back as two.
     Vectex clipped[2][3];
-    uint8_t clipped_count = clip_triangle_near(source_triangle, clipped);
+    uint8_t clipped_count = clip_triangle_near(source_triangle, clipped, cam);
     for (uint8_t clip_i = 0; clip_i < clipped_count; clip_i++)
     {
         Vectex triangle[3] = {clipped[clip_i][0], clipped[clip_i][1], clipped[clip_i][2]};
@@ -305,9 +309,9 @@ static void rasterizer(Vectex source_triangle[3], Object *obj)
         // early frustum cull: if no vertex is visible, no pixel of this triangle can
         // be. call all three unconditionally — || would short-circuit on the first
         // true and leave the other two triangle_proj slots unwritten.
-        bool is_v0_visible = is_vectex_visible(triangle[0], triangle_proj + 0);
-        bool is_v1_visible = is_vectex_visible(triangle[1], triangle_proj + 1);
-        bool is_v2_visible = is_vectex_visible(triangle[2], triangle_proj + 2);
+        bool is_v0_visible = is_vectex_visible(triangle[0], triangle_proj + 0, cam);
+        bool is_v1_visible = is_vectex_visible(triangle[1], triangle_proj + 1, cam);
+        bool is_v2_visible = is_vectex_visible(triangle[2], triangle_proj + 2, cam);
         if (!(is_v0_visible || is_v1_visible || is_v2_visible))
             continue;
 
@@ -317,12 +321,12 @@ static void rasterizer(Vectex source_triangle[3], Object *obj)
         {
                 Vectex v1 = triangle[edge_a];
                 triangle_proj[edge_a] = (PixelCord){.z = v1.z, .u = v1.u, .v = v1.v, .is_visible = triangle_proj[edge_a].is_visible};
-                triangle_proj[edge_a].px = perspective_projection(v1.x, v1.z, get_camera_pos().z, get_camera_pos().focal_l, get_camera_pos().x, get_camera_pos().x_end, screen_width);
-                triangle_proj[edge_a].py = perspective_projection(v1.y, v1.z, get_camera_pos().z, get_camera_pos().focal_l, get_camera_pos().y, get_camera_pos().y_end, screen_hieght);
+                triangle_proj[edge_a].px = perspective_projection(v1.x, v1.z, cam->z, cam->focal_l, cam->x, cam->x_end, screen_width);
+                triangle_proj[edge_a].py = perspective_projection(v1.y, v1.z, cam->z, cam->focal_l, cam->y, cam->y_end, screen_hieght);
 
         }
 
-        edge_func(triangle_proj,obj);
+        edge_func(triangle_proj,obj,cam);
 
     }
 }
@@ -330,6 +334,11 @@ static void rasterizer(Vectex source_triangle[3], Object *obj)
 void *rasterization_worker(void *args)
 {
     (void)args; // render() passes each thread's index; nothing reads it yet
+
+    // the camera does not move while a frame renders (move_camera runs on the
+    // main thread between render() calls), so one lookup per thread is enough.
+    const Camera *cam = get_camera_pos();
+
     size_t obj_end_idx_tracker = 0;
     size_t current_triangle_pointer = atomic_fetch_add(&triangle_tracker, 3);
     Object obj;
@@ -349,7 +358,7 @@ void *rasterization_worker(void *args)
         Vectex triangle[3] = {obj.vertices[connector_pool[current_triangle_pointer++]],
                               obj.vertices[connector_pool[current_triangle_pointer++]],
                               obj.vertices[connector_pool[current_triangle_pointer]]};
-        rasterizer(triangle, &obj);
+        rasterizer(triangle, &obj, cam);
         current_triangle_pointer = atomic_fetch_add(&triangle_tracker, 3);
     }
 }
