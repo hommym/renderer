@@ -12,6 +12,11 @@
 // geometry projects inverted instead of disappearing.
 #define NEAR_PLANE_MARGIN 1.0
 
+// How many triangles a worker takes from the shared counter in one atomic add.
+// Big enough that the counter is rarely contended, small enough that the last
+// chunk of a frame is short when the other threads are already done.
+#define TRIANGLES_PER_CLAIM 100
+
 // Walk t of the way from a to b, in world space and in colour.
 static Vectex lerp_vectex(Vectex a, Vectex b, double t)
 {
@@ -340,25 +345,44 @@ void *rasterization_worker(void *args)
     const Camera *cam = get_camera_pos();
 
     size_t obj_end_idx_tracker = 0;
-    size_t current_triangle_pointer = atomic_fetch_add(&triangle_tracker, 3);
     Object obj;
 
-    while (current_triangle_pointer < connector_pool_len)
+    // claim TRIANGLES_PER_CLAIM triangles per atomic add instead of one, so the
+    // threads touch the shared counter ~100x less often. triangle_tracker counts
+    // connector indices, hence the 3*.
+    size_t chunk_start = atomic_fetch_add(&triangle_tracker, 3 * TRIANGLES_PER_CLAIM);
+
+    while (chunk_start < connector_pool_len)
     {
-        for (size_t i = 0; i < get_objects_len(); i++)
+        // the last chunk of the pool can be shorter than a full claim
+        size_t chunk_end = chunk_start + 3 * TRIANGLES_PER_CLAIM;
+        if (chunk_end > connector_pool_len)
+            chunk_end = connector_pool_len;
+
+        for (size_t current_triangle_pointer = chunk_start; current_triangle_pointer < chunk_end; current_triangle_pointer += 3)
         {
-            if (!(current_triangle_pointer <= obj_end_idx[obj_end_idx_tracker]))
-                obj_end_idx_tracker++;
-            else
-                break;
+            // looked up per triangle, not per chunk: a chunk can straddle two objects.
+            // the tracker only ever moves forward, which holds because each thread's
+            // chunks come out of the atomic add in increasing order.
+            for (size_t i = 0; i < get_objects_len(); i++)
+            {
+                if (!(current_triangle_pointer <= obj_end_idx[obj_end_idx_tracker]))
+                    obj_end_idx_tracker++;
+                else
+                    break;
+            }
+
+            obj = *get_current_object(obj_end_idx_tracker);
+
+            // fixed offsets rather than ++ inside the initializer: C leaves the order
+            // in which initializer expressions are evaluated unspecified, so the
+            // vertex order (and the winding) was not guaranteed.
+            Vectex triangle[3] = {obj.vertices[connector_pool[current_triangle_pointer]],
+                                  obj.vertices[connector_pool[current_triangle_pointer + 1]],
+                                  obj.vertices[connector_pool[current_triangle_pointer + 2]]};
+            rasterizer(triangle, &obj, cam);
         }
 
-        obj = *get_current_object(obj_end_idx_tracker);
-
-        Vectex triangle[3] = {obj.vertices[connector_pool[current_triangle_pointer++]],
-                              obj.vertices[connector_pool[current_triangle_pointer++]],
-                              obj.vertices[connector_pool[current_triangle_pointer]]};
-        rasterizer(triangle, &obj, cam);
-        current_triangle_pointer = atomic_fetch_add(&triangle_tracker, 3);
+        chunk_start = atomic_fetch_add(&triangle_tracker, 3 * TRIANGLES_PER_CLAIM);
     }
 }
