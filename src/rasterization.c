@@ -165,6 +165,19 @@ static void edge_func(PixelCord triangle[3],Object *obj,const Camera *cam){
     PixelCord e1[3]={triangle[0],triangle[1]};
     PixelCord e2[3]={triangle[1],triangle[2]};
     PixelCord e3[3]={triangle[2],triangle[0]};
+    // vector list contain pre calculated vectors of e1,e2,e3
+    PixelCord vector_list[3][2]={};
+    PixelCord* current_edge=e1;
+    
+    for (size_t i = 0; i < 3; i++)
+            {
+                if(i!=0) current_edge= i==1?e2:e3;
+                vector_list[i][0]= (PixelCord) {.px=current_edge[1].px-current_edge[0].px,
+                .py=current_edge[1].py-current_edge[0].py};
+
+                 vector_list[i][1]= (PixelCord) {.px=-current_edge[0].px,
+                .py=-current_edge[0].py};
+            }
 
     int rec_w_start=triangle[0].px;
     int rec_w_end=triangle[0].px;
@@ -185,9 +198,11 @@ static void edge_func(PixelCord triangle[3],Object *obj,const Camera *cam){
     
     // //clamping boundary to screen
     rec_h_start= 0>rec_h_start?0:rec_h_start;
-    rec_h_end= screen_hieght<=rec_h_end-1?screen_hieght-1:rec_h_end;
+    rec_h_end= screen_hieght<=rec_h_end?screen_hieght-1:rec_h_end;
     rec_w_start= 0>rec_w_start?0:rec_w_start;
-    rec_w_end= screen_width<=rec_w_end-1?screen_width-1:rec_w_end;
+    rec_w_end= screen_width<=rec_w_end?screen_width-1:rec_w_end;
+
+    if(rec_h_start>screen_hieght || rec_w_start>screen_width)return;
 
 
     for (int rec_y = rec_h_start; rec_y <= rec_h_end; rec_y++)
@@ -202,7 +217,7 @@ static void edge_func(PixelCord triangle[3],Object *obj,const Camera *cam){
             e3[2]=test_pixel;  
 
             bool is_test_pixel_in=true;
-            PixelCord* current_edge=e1;
+            current_edge=e1;
             int area_l[3]={};
             float weight[3]={};
             
@@ -211,13 +226,11 @@ static void edge_func(PixelCord triangle[3],Object *obj,const Camera *cam){
             {
                 if(i!=0) current_edge= i==1?e2:e3;
 
-                PixelCord v1= (PixelCord) {.px=current_edge[1].px-current_edge[0].px,
-                .py=current_edge[1].py-current_edge[0].py};
-                PixelCord v2= (PixelCord) {.px=current_edge[2].px-current_edge[0].px,
-                .py=current_edge[2].py-current_edge[0].py};
+                PixelCord v1= vector_list[i][0];
+                PixelCord v2= vector_list[i][1];
 
 
-                 area_l[i]= (v1.px*v2.py)-(v2.px*v1.py);
+                 area_l[i]= (v1.px*(v2.py+current_edge[2].py))-((v2.px+current_edge[2].px)*v1.py);
                 if(area_is_positive){
                     if(area_l[i]>=0)continue;
                     else {
@@ -248,9 +261,8 @@ static void edge_func(PixelCord triangle[3],Object *obj,const Camera *cam){
 
 
 
-                test_pixel.is_visible = (test_pixel.py >= 0 && test_pixel.py < screen_hieght) && (test_pixel.px >= 0 && test_pixel.px < screen_width) && test_pixel.z >= cam_z && test_pixel.z <= cam_z_end;
-                if (!test_pixel.is_visible)
-                    continue;
+                
+                if (!(test_pixel.z >= cam_z && test_pixel.z <= cam_z_end))continue;
 
                 uint64_t existing = atomic_load(&frame_buffer[(uint64_t)test_pixel.py][(uint64_t)test_pixel.px]);
                 uint32_t wrong_data=(uint32_t)(existing>>32);
@@ -259,14 +271,15 @@ static void edge_func(PixelCord triangle[3],Object *obj,const Camera *cam){
                 size_t f_row = (size_t)((*obj).texture_height * test_pixel.v);
                 size_t f_col = (size_t)((*obj).texture_width * test_pixel.u);
 
-                test_pixel.colour = texture[f_row][f_col];
                 // z-buffer test: only overwrite if this pixel is closer to the get_camera_pos().
                 // a NULL cell has nothing drawn in it yet, so anything wins.
                 bool is_update_correct = false;
                 while (!is_update_correct)
                 {
-                    if (!(existing != 0 && existing_depth < test_pixel.z))
-                        is_update_correct = store_pixel(&frame_buffer[(uint64_t)test_pixel.py][(uint64_t)test_pixel.px], test_pixel, existing);
+                    if (!(existing != 0 && existing_depth < test_pixel.z)){
+                    test_pixel.colour = texture[f_row][f_col];
+                    is_update_correct = store_pixel(&frame_buffer[(uint64_t)test_pixel.py][(uint64_t)test_pixel.px], test_pixel, existing);
+                    }
 
                     else break;    
                     if (!is_update_correct){
