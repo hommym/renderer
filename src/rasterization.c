@@ -165,20 +165,14 @@ static void edge_func(PixelCord triangle[3],Object *obj,const Camera *cam){
     PixelCord e1[3]={triangle[0],triangle[1]};
     PixelCord e2[3]={triangle[1],triangle[2]};
     PixelCord e3[3]={triangle[2],triangle[0]};
-    // vector list contain pre calculated vectors of e1,e2,e3
-    PixelCord vector_list[3][2]={};
+
     PixelCord* current_edge=e1;
+
+    int ch_area_x[3]={};
+    int ch_area_y[3]={};
+    int start_area[3]={};
+
     
-    for (size_t i = 0; i < 3; i++)
-            {
-                if(i!=0) current_edge= i==1?e2:e3;
-                vector_list[i][0]= (PixelCord) {.px=current_edge[1].px-current_edge[0].px,
-                .py=current_edge[1].py-current_edge[0].py};
-
-                 vector_list[i][1]= (PixelCord) {.px=-current_edge[0].px,
-                .py=-current_edge[0].py};
-            }
-
     int rec_w_start=triangle[0].px;
     int rec_w_end=triangle[0].px;
     int rec_h_start=triangle[0].py;
@@ -205,50 +199,42 @@ static void edge_func(PixelCord triangle[3],Object *obj,const Camera *cam){
     if(rec_h_start>screen_hieght || rec_w_start>screen_width)return;
 
 
+
+    for (size_t i = 0; i < 3; i++)
+    {
+     if(i!=0) current_edge= i==1?e2:e3;
+
+     PixelCord v1=(PixelCord) {.px=current_edge[1].px-current_edge[0].px,
+                .py=current_edge[1].py-current_edge[0].py}; 
+     
+     PixelCord v2=(PixelCord) {.px=rec_w_start-current_edge[0].px,
+                .py=rec_h_start-current_edge[0].py};    
+     start_area[i]=(v1.px*v2.py)-(v2.px*v1.py);                   
+      
+     ch_area_x[i]=((v1.px*v2.py)-((v2.px+1)*v1.py))-start_area[i];   
+     ch_area_y[i]=((v1.px*(v2.py+1))-(v2.px*v1.py))-start_area[i];          
+    }
+
+
+
     for (int rec_y = rec_h_start; rec_y <= rec_h_end; rec_y++)
     {
         
+            int64_t area_l[3]={start_area[0],start_area[1],start_area[2]};
 
 
             for (int rec_x = rec_w_start; rec_x <= rec_w_end; rec_x++){
             PixelCord test_pixel=(PixelCord) {.px=rec_x,.py=rec_y}; 
-            e1[2]=test_pixel;
-            e2[2]=test_pixel;   
-            e3[2]=test_pixel;  
 
             bool is_test_pixel_in=true;
-            current_edge=e1;
-            int area_l[3]={};
             float weight[3]={};
             
             // checking if test_pixel is in triangle
-            for (size_t i = 0; i < 3; i++)
-            {
-                if(i!=0) current_edge= i==1?e2:e3;
+        
+            is_test_pixel_in=(area_is_positive && (area_l[0] | area_l[1] | area_l[2]) > 0 ) || ((!area_is_positive) && (-area_l[0] | -area_l[1] | -area_l[2]) > 0);
 
-                PixelCord v1= vector_list[i][0];
-                PixelCord v2= vector_list[i][1];
-
-
-                 area_l[i]= (v1.px*(v2.py+current_edge[2].py))-((v2.px+current_edge[2].px)*v1.py);
-                if(area_is_positive){
-                    if(area_l[i]>=0)continue;
-                    else {
-                         is_test_pixel_in=false;
-                         break;
-                        }
-                }
-                else {
-                    if(area_l[i]<=0)continue;
-                    else{
-                        is_test_pixel_in=false;
-                         break;
-                    }
-                   
-                }
-
-            }
-            
+               
+                
             if(is_test_pixel_in){
                 
                 weight[0]=area_l[0]/total_area;
@@ -259,46 +245,59 @@ static void edge_func(PixelCord triangle[3],Object *obj,const Camera *cam){
                 test_pixel.v=(weight[0]*(e2[1].v)) +(weight[1]*(e1[0].v)) +(weight[2]*(e1[1].v));
                 
 
-
-
                 
-                if (!(test_pixel.z >= cam_z && test_pixel.z <= cam_z_end))continue;
+                if (test_pixel.z >= cam_z && test_pixel.z <= cam_z_end){
 
-                uint64_t existing = atomic_load(&frame_buffer[(uint64_t)test_pixel.py][(uint64_t)test_pixel.px]);
-                uint32_t wrong_data=(uint32_t)(existing>>32);
-                float existing_depth=0.0f;
-                memcpy(&existing_depth,&wrong_data,sizeof(wrong_data));
-                size_t f_row = (size_t)((*obj).texture_height * test_pixel.v);
-                size_t f_col = (size_t)((*obj).texture_width * test_pixel.u);
-
-                // z-buffer test: only overwrite if this pixel is closer to the get_camera_pos().
-                // a NULL cell has nothing drawn in it yet, so anything wins.
-                bool is_update_correct = false;
-                while (!is_update_correct)
-                {
-                    if (!(existing != 0 && existing_depth < test_pixel.z)){
-                    test_pixel.colour = texture[f_row][f_col];
-                    is_update_correct = store_pixel(&frame_buffer[(uint64_t)test_pixel.py][(uint64_t)test_pixel.px], test_pixel, existing);
-                    }
-
-                    else break;    
-                    if (!is_update_correct){
-                        existing = atomic_load(&frame_buffer[(uint64_t)test_pixel.py][(uint64_t)test_pixel.px]);
-                        wrong_data=(uint32_t)(existing>>32);
+                        uint64_t existing = atomic_load(&frame_buffer[(uint64_t)test_pixel.py][(uint64_t)test_pixel.px]);
+                        uint32_t wrong_data=(uint32_t)(existing>>32);
+                        float existing_depth=0.0f;
                         memcpy(&existing_depth,&wrong_data,sizeof(wrong_data));
-                    }
+                        size_t f_row = (size_t)((*obj).texture_height * test_pixel.v);
+                        size_t f_col = (size_t)((*obj).texture_width * test_pixel.u);
+
+
+                        // z-buffer test: only overwrite if this pixel is closer to the get_camera_pos().
+                        // a NULL cell has nothing drawn in it yet, so anything wins.
+                        bool is_update_correct = false;
+                        while (!is_update_correct)
+                        {
+                            if (!(existing != 0 && existing_depth < test_pixel.z)){
+                            test_pixel.colour = texture[f_row][f_col];
+                            is_update_correct = store_pixel(&frame_buffer[(uint64_t)test_pixel.py][(uint64_t)test_pixel.px], test_pixel, existing);
+                            }
+
+                            else break;    
+                            if (!is_update_correct){
+                                existing = atomic_load(&frame_buffer[(uint64_t)test_pixel.py][(uint64_t)test_pixel.px]);
+                                wrong_data=(uint32_t)(existing>>32);
+                                memcpy(&existing_depth,&wrong_data,sizeof(wrong_data));
+                            }
+                        }
                 }
 
 
+
                 
             }
 
 
+             // updating area list since x is about to change changing
+                for (size_t a = 0; a < 3; a++)
+                {
+                    area_l[a]+=ch_area_x[a];
+                }
+
 
 
             }
 
 
+            // updating start area since y is changing 
+            for (size_t i = 0; i < 3; i++)
+            {
+                start_area[i]+=ch_area_y[i];
+            }
+            
 
     }
     
